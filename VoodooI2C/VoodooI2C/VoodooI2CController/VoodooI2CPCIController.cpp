@@ -85,7 +85,7 @@ void VoodooI2CPCIController::skylakeLPSSResetHack() {
     IODelay(10);
     writeRegister((LPSS_PRIV_RESETS_FUNC | LPSS_PRIV_RESETS_IDMA), (LPSS_PRIV + LPSS_PRIV_RESETS));
     setProperty("LNL-LPSS-Caps", readRegister(LPSS_PRIV + 0xfc), 32);
-    setProperty("LNL-DW-CompType", readRegister(DW_IC_COMP_TYPE), 32);
+    setProperty("LNL-DW-CompType", readRegister(0xfc), 32);
 }
 
 bool VoodooI2CPCIController::start(IOService* provider) {
