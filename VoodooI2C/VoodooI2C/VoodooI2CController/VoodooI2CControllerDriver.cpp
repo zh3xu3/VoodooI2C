@@ -332,9 +332,38 @@ IOReturn VoodooI2CControllerDriver::prepareTransferI2C(VoodooI2CControllerBusMes
      *   10ms is required, for example, when reading the HID descriptor for the first time.
      *   Timeout is set to 100ms (10ms x 10 times)
      */
-    nanoseconds_to_absolutetime(1000000000, &abstime);
-    clock_absolutetime_interval_to_deadline(abstime, &deadline);
-    sleep = command_gate->commandSleep(&bus_device.command_complete, deadline, THREAD_INTERRUPTIBLE);
+    if (!is_interrupt_registered) {
+        bool done = false;
+        for (int poll_it = 0; poll_it < 1000; poll_it++) {
+            UInt32 status = readClearInterruptBits();
+            if (status & DW_IC_INTR_TX_ABRT) {
+                bus_device.command_error |= DW_IC_ERR_TX_ABRT;
+                bus_device.status = STATUS_IDLE;
+                bus_device.receive_outstanding = 0;
+                writeRegister(0, DW_IC_INTR_MASK);
+                done = true;
+                break;
+            }
+            if (status & DW_IC_INTR_RX_FULL)
+                readFromBus();
+            if (status & DW_IC_INTR_TX_EMPTY)
+                transferMessageToBus();
+            if (((status & (DW_IC_INTR_TX_ABRT | DW_IC_INTR_STOP_DET)) || bus_device.message_error) &&
+                (bus_device.receive_outstanding == 0)) {
+                done = true;
+                break;
+            }
+            if (poll_it < 200)
+                IODelay(25);
+            else
+                IOSleep(1);
+        }
+        sleep = done ? THREAD_AWAKENED : THREAD_TIMED_OUT;
+    } else {
+        nanoseconds_to_absolutetime(1000000000, &abstime);
+        clock_absolutetime_interval_to_deadline(abstime, &deadline);
+        sleep = command_gate->commandSleep(&bus_device.command_complete, deadline, THREAD_INTERRUPTIBLE);
+    }
 
     if (sleep == THREAD_TIMED_OUT) {
         IOLog("%s::%s Timeout waiting for bus to accept transfer request\n", getName(), bus_device.name);
@@ -648,7 +677,8 @@ bool VoodooI2CControllerDriver::start(IOService* provider) {
     toggleInterrupts(kVoodooI2CStateOff);
 
     if (startI2CInterrupt() != kIOReturnSuccess) {
-        goto exit;
+        IOLog("%s::%s Falling back to controller polling mode (no PCI interrupt)\n", getName(), bus_device.name);
+        setProperty("LNL-ControllerPolling", kOSBooleanTrue);
     }
 
     setProperty("VoodooI2CServices Supported", kOSBooleanTrue);
